@@ -1,0 +1,67 @@
+name: Package annotation resources
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and validate reference resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/annotations bundle/publications sources
+          cp README.md ANNOTATION_PLAN.md bundle/
+          cp annotations/README.md bundle/annotations/
+          cp publications/README.md bundle/publications/
+          fetch() { curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 "$1" --output "$2"; }
+          gtf=gencode.v50.primary_assembly.annotation.gtf.gz
+          fetch "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_50/$gtf" "bundle/annotations/$gtf" &
+          ccre=Supplementary-Data-1.GRCh38-cCREs-V4.bed.gz
+          fetch "https://users.moore-lab.org/ENCODE-cCREs/Supplementary-Data/$ccre" "bundle/annotations/$ccre" &
+          for table in gap rmsk simpleRepeat genomicSuperDups phastConsElements100way gwasCatalog; do
+            fetch "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/$table.txt.gz" "sources/$table.txt.gz" &
+          done
+          get_pdf() {
+            local filename="$1"
+            shift
+            local url
+            for url in "$@"; do
+              if fetch "$url" "bundle/publications/$filename" && head -c 5 "bundle/publications/$filename" | grep -q '^%PDF-'; then
+                return 0
+              fi
+            done
+            echo "PDF download failed: $filename" >&2
+            return 1
+          }
+          get_pdf 2021_AnnotSV.pdf 'https://europepmc.org/articles/PMC8262758?pdf=render' &
+          get_pdf 2022_dysgu.pdf 'https://europepmc.org/articles/PMC9122538?pdf=render' &
+          get_pdf 2023_IRX4_MNLP.pdf 'https://www.nature.com/articles/s41467-023-40616-z.pdf' 'https://europepmc.org/articles/PMC10447552?pdf=render' &
+          get_pdf 2024_Sniffles2.pdf 'https://www.nature.com/articles/s41587-023-02024-y.pdf' &
+          get_pdf 2025_1KG_ONT_SV.pdf 'https://www.nature.com/articles/s41586-025-09290-7.pdf' 'https://europepmc.org/articles/PMC12350158?pdf=render' &
+          get_pdf 2026_ENCODE_cCRE.pdf 'https://www.nature.com/articles/s41586-025-09909-9.pdf' 'https://web-genobioinfo.toulouse.inrae.fr/~sdjebali/papers/regulation/moore_nature_2026_encode_ccrecatalog.pdf' &
+          failed=0
+          for pid in $(jobs -p); do wait "$pid" || failed=1; done
+          test "$failed" = 0
+          echo "289b91e5e95e8b0450d223246f10a12e  bundle/annotations/$gtf" | md5sum -c -
+          dest=bundle/annotations
+          gzip -dc sources/gap.txt.gz | cut -f2-4,8 | gzip -n > "$dest/ucsc.hg38.gaps.bed.gz"
+          gzip -dc sources/genomicSuperDups.txt.gz | cut -f2-7 | gzip -n > "$dest/ucsc.hg38.segmental_duplications.bed.gz"
+          gzip -dc sources/simpleRepeat.txt.gz | cut -f2-4,16 | gzip -n > "$dest/ucsc.hg38.tandem_repeats.bed.gz"
+          gzip -dc sources/rmsk.txt.gz | awk 'BEGIN {FS=OFS="\t"} {print $6,$7,$8,$11 "|" $12 "|" $13,0,$10}' | gzip -n > "$dest/ucsc.hg38.repeatmasker.bed.gz"
+          gzip -dc sources/phastConsElements100way.txt.gz | cut -f2-6 | gzip -n > "$dest/ucsc.hg38.phastcons100way_elements.bed.gz"
+          gzip -dc sources/gwasCatalog.txt.gz | awk 'BEGIN {FS=OFS="\t"} tolower($11) ~ /prostat(e|ic).*(cancer|carcinoma|neoplasm)/ {start=$3; end=$4; if(start==end) end=start+1; print $2,start,end,$5,$6 "|" $7 "|" $11}' | LC_ALL=C sort -u -k1,1 -k2,2n -k3,3n -k4,4 | gzip -n > "$dest/ucsc.hg38.gwas_prostate_cancer.bed.gz"
+          gzip -t "$dest/"*.gz
+          test "$(find "$dest" -maxdepth 1 -name '*.gz' | wc -l)" -eq 8
+          test "$(find bundle/publications -maxdepth 1 -name '*.pdf' | wc -l)" -eq 6
+          mv bundle 1kg-ont-vienna-annotation
+          zip -qr -0 1kg-ont-vienna-annotation.zip 1kg-ont-vienna-annotation
+          unzip -tq 1kg-ont-vienna-annotation.zip
+      - name: Attach package to private repository release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create resources-v1 1kg-ont-vienna-annotation.zip --title 'Материалы для аннотации 1KG ONT Vienna' --notes 'Архив содержит план аннотации готовых кандидатов, восемь разметок GRCh38/hg38, шесть полнотекстовых PDF и README с источниками.'
