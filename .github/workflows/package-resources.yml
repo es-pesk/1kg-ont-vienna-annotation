@@ -6,62 +6,64 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Download and validate reference resources
+      - name: Update the verified reference package
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p bundle/annotations bundle/publications sources
-          cp README.md ANNOTATION_PLAN.md bundle/
-          cp annotations/README.md bundle/annotations/
-          cp publications/README.md bundle/publications/
-          fetch() { curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 180 "$1" --output "$2"; }
-          gtf=gencode.v50.primary_assembly.annotation.gtf.gz
-          fetch "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_50/$gtf" "bundle/annotations/$gtf" &
-          ccre=Supplementary-Data-1.GRCh38-cCREs-V4.bed.gz
-          fetch "https://users.moore-lab.org/ENCODE-cCREs/Supplementary-Data/$ccre" "bundle/annotations/$ccre" &
-          for table in gap rmsk simpleRepeat genomicSuperDups phastConsElements100way gwasCatalog; do
-            fetch "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/$table.txt.gz" "sources/$table.txt.gz" &
+          archive=1kg-ont-vienna-annotation.zip
+          bundle=1kg-ont-vienna-annotation
+          gh release download resources-v1 --pattern "$archive" --output previous.zip
+          echo 'c0b5912c1f80276a7f42253655ce9e32e0527fefe1aaa11f071c0812da968ae9  previous.zip' | sha256sum -c -
+          unzip -q previous.zip
+          rm "$bundle/annotations/ucsc.hg38.gwas_prostate_cancer.bed.gz" "$bundle/publications/2023_IRX4_MNLP.pdf"
+          cp README.md ANNOTATION_PLAN.md "$bundle/"
+          cp annotations/README.md "$bundle/annotations/"
+          cp publications/README.md "$bundle/publications/"
+          fetch() { curl --fail --location --silent --show-error --retry 2 --connect-timeout 12 --max-time 45 "$1" --output "$2"; }
+          source='https://raw.githubusercontent.com/DecodeGenetics/PalssonEtAl_Nature_2024/8e49794e650264edb1e7f58e1762172823118216/data/maps'
+          for parent in mat pat; do
+            fetch "$source/maps.$parent.tsv" "maps.$parent.tsv"
+            awk -F '\t' '$1 ~ /^chr[0-9]+$/ {print $1"\t"$2"\t"$3"\t"$4}' "maps.$parent.tsv" | LC_ALL=C sort -k1,1 -k2,2n > "maps.$parent.sorted"
           done
-          get_pdf() {
-            local filename="$1"
-            shift
-            local url
-            for url in "$@"; do
-              if fetch "$url" "bundle/publications/$filename" && head -c 5 "bundle/publications/$filename" | grep -q '^%PDF-'; then
-                return 0
-              fi
-            done
-            echo "PDF download failed: $filename" >&2
-            return 1
-          }
-          get_pdf 2021_AnnotSV.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC8262758.1/PMC8262758.1.pdf' 'https://europepmc.org/articles/PMC8262758?pdf=render' &
-          get_pdf 2022_dysgu.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC9122538.1/PMC9122538.1.pdf' 'https://europepmc.org/articles/PMC9122538?pdf=render' &
-          get_pdf 2023_IRX4_MNLP.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC10447552.1/PMC10447552.1.pdf' 'https://www.nature.com/articles/s41467-023-40616-z.pdf' 'https://europepmc.org/articles/PMC10447552?pdf=render' &
-          get_pdf 2024_Sniffles2.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC11217151.1/PMC11217151.1.pdf' 'https://www.nature.com/articles/s41587-023-02024-y.pdf' &
-          get_pdf 2025_1KG_ONT_SV.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC12350158.1/PMC12350158.1.pdf' 'https://www.nature.com/articles/s41586-025-09290-7.pdf' 'https://europepmc.org/articles/PMC12350158?pdf=render' &
-          get_pdf 2026_ENCODE_cCRE.pdf 'https://www.nature.com/articles/s41586-025-09909-9.pdf' 'https://web-genobioinfo.toulouse.inrae.fr/~sdjebali/papers/regulation/moore_nature_2026_encode_ccrecatalog.pdf' &
-          failed=0
-          for pid in $(jobs -p); do wait "$pid" || failed=1; done
-          test "$failed" = 0
-          echo "289b91e5e95e8b0450d223246f10a12e  bundle/annotations/$gtf" | md5sum -c -
-          dest=bundle/annotations
-          gzip -dc sources/gap.txt.gz | cut -f2-4,8 | gzip -n > "$dest/ucsc.hg38.gaps.bed.gz"
-          gzip -dc sources/genomicSuperDups.txt.gz | cut -f2-7 | gzip -n > "$dest/ucsc.hg38.segmental_duplications.bed.gz"
-          gzip -dc sources/simpleRepeat.txt.gz | cut -f2-4,16 | gzip -n > "$dest/ucsc.hg38.tandem_repeats.bed.gz"
-          gzip -dc sources/rmsk.txt.gz | awk 'BEGIN {FS=OFS="\t"} {print $6,$7,$8,$11 "|" $12 "|" $13,0,$10}' | gzip -n > "$dest/ucsc.hg38.repeatmasker.bed.gz"
-          gzip -dc sources/phastConsElements100way.txt.gz | cut -f2-6 | gzip -n > "$dest/ucsc.hg38.phastcons100way_elements.bed.gz"
-          gzip -dc sources/gwasCatalog.txt.gz | awk 'BEGIN {FS=OFS="\t"} tolower($11) ~ /prostat(e|ic).*(cancer|carcinoma|neoplasm)/ {start=$3; end=$4; if(start==end) end=start+1; print $2,start,end,$5,$6 "|" $7 "|" $11}' | LC_ALL=C sort -u -k1,1 -k2,2n -k3,3n -k4,4 | gzip -n > "$dest/ucsc.hg38.gwas_prostate_cancer.bed.gz"
-          gzip -t "$dest/"*.gz
-          test "$(find "$dest" -maxdepth 1 -name '*.gz' | wc -l)" -eq 8
-          test "$(find bundle/publications -maxdepth 1 -name '*.pdf' | wc -l)" -eq 6
-          mv bundle 1kg-ont-vienna-annotation
-          zip -qr -0 1kg-ont-vienna-annotation.zip 1kg-ont-vienna-annotation
-          unzip -tq 1kg-ont-vienna-annotation.zip
-      - name: Attach package to private repository release
+          sha256sum -c <<'CHECKSUMS'
+          060580365d0629b340ac54ba958f39654ee51a6359db839cde55d0eb81577d49  maps.mat.tsv
+          12f61601315a31c1dd59839a9d2fc1076c3bfc8840a34dccfad3fd4134595fcf  maps.pat.tsv
+          CHECKSUMS
+          fetch 'https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes' hg38.chrom.sizes
+          pace="$bundle/annotations/decode.grch38.recombination_1mb.bed.gz"
+          paste maps.mat.sorted maps.pat.sorted | awk '
+            BEGIN {FS=OFS="\t"}
+            NR==FNR {size[$1]=$2; next}
+            {
+              if ($1!=$5 || $2!=$6 || !($1 in size) || $2%1000000!=500000) exit 1
+              start=$2-500000
+              end=$2+500000
+              if (end>size[$1]) end=size[$1]
+              if (start>=end || start!=covered[$1]) exit 1
+              for (i=3;i<=8;i++) {
+                if (i==5 || i==6) continue
+                if ($i !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
+              }
+              covered[$1]=end
+              print $1,start,end,$4,$8,$3,$7
+            }
+            END {if (length(covered)!=22 || FNR!=2873) exit 1}
+          ' hg38.chrom.sizes - | gzip -n > "$pace"
+          pdf="$bundle/publications/2025_deCODE_recombination.pdf"
+          fetch 'https://pmc-oa-opendata.s3.amazonaws.com/PMC11922761.1/PMC11922761.1.pdf' "$pdf"
+          test "$(head -c 5 "$pdf")" = '%PDF-'
+          gzip -t "$bundle/annotations/"*.gz
+          test "$(find "$bundle/annotations" -name '*.gz' | wc -l)" -eq 8
+          test "$(find "$bundle/publications" -name '*.pdf' | wc -l)" -eq 6
+          zip -q -0 -r "$archive" "$bundle"
+          unzip -tq "$archive"
+      - name: Attach updated package to private release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create resources-v1 1kg-ont-vienna-annotation.zip --title 'Материалы для аннотации 1KG ONT Vienna' --notes 'Архив содержит план аннотации готовых кандидатов, восемь разметок GRCh38/hg38, шесть полнотекстовых PDF и README с источниками.'
+          gh release create resources-v2 1kg-ont-vienna-annotation.zip --latest --title 'Материалы для аннотации 1KG ONT Vienna v2' --notes 'Карта рекомбинаций deCODE на GRCh38 и статья-источник. Обновлены план и README. Сегментные дупликации используются как дополнительный контекстный флаг.'
