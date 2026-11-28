@@ -37,11 +37,11 @@ jobs:
             echo "PDF download failed: $filename" >&2
             return 1
           }
-          get_pdf 2021_AnnotSV.pdf 'https://europepmc.org/articles/PMC8262758?pdf=render' &
-          get_pdf 2022_dysgu.pdf 'https://europepmc.org/articles/PMC9122538?pdf=render' &
-          get_pdf 2023_IRX4_MNLP.pdf 'https://www.nature.com/articles/s41467-023-40616-z.pdf' 'https://europepmc.org/articles/PMC10447552?pdf=render' &
-          get_pdf 2024_Sniffles2.pdf 'https://www.nature.com/articles/s41587-023-02024-y.pdf' &
-          get_pdf 2025_1KG_ONT_SV.pdf 'https://www.nature.com/articles/s41586-025-09290-7.pdf' 'https://europepmc.org/articles/PMC12350158?pdf=render' &
+          get_pdf 2021_AnnotSV.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC8262758.1/PMC8262758.1.pdf' 'https://europepmc.org/articles/PMC8262758?pdf=render' &
+          get_pdf 2022_dysgu.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC9122538.1/PMC9122538.1.pdf' 'https://europepmc.org/articles/PMC9122538?pdf=render' &
+          get_pdf 2023_IRX4_MNLP.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC10447552.1/PMC10447552.1.pdf' 'https://www.nature.com/articles/s41467-023-40616-z.pdf' 'https://europepmc.org/articles/PMC10447552?pdf=render' &
+          get_pdf 2024_Sniffles2.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC11217151.1/PMC11217151.1.pdf' 'https://www.nature.com/articles/s41587-023-02024-y.pdf' &
+          get_pdf 2025_1KG_ONT_SV.pdf 'https://pmc-oa-opendata.s3.amazonaws.com/PMC12350158.1/PMC12350158.1.pdf' 'https://www.nature.com/articles/s41586-025-09290-7.pdf' 'https://europepmc.org/articles/PMC12350158?pdf=render' &
           get_pdf 2026_ENCODE_cCRE.pdf 'https://www.nature.com/articles/s41586-025-09909-9.pdf' 'https://web-genobioinfo.toulouse.inrae.fr/~sdjebali/papers/regulation/moore_nature_2026_encode_ccrecatalog.pdf' &
           failed=0
           for pid in $(jobs -p); do wait "$pid" || failed=1; done
