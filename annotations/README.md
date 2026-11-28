@@ -8,9 +8,15 @@
 | Supplementary-Data-1.GRCh38-cCREs-V4.bed.gz | [ENCODE cCRE v4, Supplementary Data 1](https://users.moore-lab.org/ENCODE-cCREs/Supplementary-Data/Supplementary-Data-1.GRCh38-cCREs-V4.bed.gz) · [SCREEN](https://screen.wenglab.org/) | Кандидатные промоторы, энхансеры и другие регуляторные элементы. |
 | ucsc.hg38.repeatmasker.bed.gz | [UCSC / RepeatMasker](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/rmsk.txt.gz) | Имя, класс, семейство и ориентация повторов. |
 | ucsc.hg38.tandem_repeats.bed.gz | [UCSC / Simple Repeats](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/simpleRepeat.txt.gz) | Тандемные повторы и их консенсусные мотивы. |
-| ucsc.hg38.segmental_duplications.bed.gz | [UCSC / Segmental Duplications](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/genomicSuperDups.txt.gz) | Пересечения с дупликациями и парные участки. |
+| ucsc.hg38.segmental_duplications.bed.gz | [UCSC / Segmental Duplications](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/genomicSuperDups.txt.gz) | Дополнительный флаг для областей с похожими копиями, где локус или разрыв могут интерпретироваться неоднозначно. |
 | ucsc.hg38.gaps.bed.gz | [UCSC / Gap](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/gap.txt.gz) | Пробелы сборки в интервалах и около разрывов. |
 | ucsc.hg38.phastcons100way_elements.bed.gz | [UCSC / phastConsElements100way](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/phastConsElements100way.txt.gz) | Эволюционно консервативные элементы. |
-| ucsc.hg38.gwas_prostate_cancer.bed.gz | [GWAS Catalog](https://www.ebi.ac.uk/gwas/) через [UCSC](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/gwasCatalog.txt.gz), снимок 28.11.2026 | Контекст ассоциаций рака простаты с rsID и PMID. Точечные записи имеют 1-бп окно для пересечений. |
+| decode.grch38.recombination_1mb.bed.gz | [deCODE, Pálsson et al.](https://doi.org/10.1038/s41586-024-08450-5) · [Zenodo, v1.0.0](https://zenodo.org/records/14025565) | Материнские и отцовские оценки кроссоверов и некроссоверов на аутосомной сетке с шагом 1 Мб. Региональный фон для интервала кандидата и точек разрыва. |
 
 Популяционный VCF берётся из [официальной коллекции 1KG ONT Vienna](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1KG_ONT_VIENNA/). Записывайте версию использованного VCF и состав выборки.
+
+## Карта рекомбинаций
+
+Колонки 1–3 — BED, 4–7 — материнские CO и отцовские CO (cM/Mb), материнские NCO и отцовские NCO (NCO/Mb на потомка). Карты объединены по хромосоме и центру окна. Интервал BED равен [центр − 500 000, центр + 500 000) с ограничением по длине хромосомы.
+
+Оценки получены на исландских семейных данных. NCO рассчитаны по перекрывающимся окнам 3 Мб на сетке с шагом 1 Мб. Трек характеризует региональный фон. Участки вне опубликованной сетки, включая некоторые концы аутосом, получают NA.
