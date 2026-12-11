@@ -1,0 +1,127 @@
+name: Publish T2T annotation materials
+on:
+  workflow_dispatch:
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install numpy
+      - name: Fetch and verify the annotation package
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=t2t-chm13-annotation
+          tmp=$(mktemp -d)
+          mkdir -p "$root"/{annotations,liftover,publications} "$tmp/maps"
+          fetch() { curl -fLsS --retry 2 --connect-timeout 15 --max-time 180 "$1" -o "$2"; }
+          ucsc=https://hgdownload.soe.ucsc.edu/goldenPath
+          t2t=https://s3-us-west-2.amazonaws.com/human-pangenomics/T2T/CHM13/assemblies/annotation
+          pmc=https://pmc-oa-opendata.s3.amazonaws.com
+          pub="$root/publications"
+          ann="$root/annotations"
+          fetch "$ucsc/hs1/bigZips/genes/hs1.ncbiRefSeq.gtf.gz" "$ann/hs1.ncbiRefSeq.gtf.gz" &
+          pids=($!)
+          fetch "$ucsc/hs1/bigZips/hs1.chrom.sizes.txt" "$ann/hs1.chrom.sizes.txt" &
+          pids+=($!)
+          for name in chm13v2.0_SD.bed chm13v2.0_censat_v2.1.bed chm13v2.0_telomere.bed chm13v2.0_RepeatMasker_4.1.2p1.2022Apr14.bed; do
+            (fetch "$t2t/$name" "$tmp/$name" && gzip -n -c "$tmp/$name" > "$ann/$name.gz") &
+            pids+=($!)
+          done
+          pdf() {
+            local output=$1 url
+            shift
+            for url in "$@"; do
+              if fetch "$url" "$output" && test "$(head -c 5 "$output")" = '%PDF-'; then return 0; fi
+            done
+            echo "PDF not available: $output" >&2
+            return 1
+          }
+          pdf "$pub/2022_Nurk_T2T.pdf" "$pmc/PMC9186530.1/PMC9186530.1.pdf" &
+          pids+=($!)
+          pdf "$pub/2024_Sniffles2.pdf" "$pmc/PMC11217151.1/PMC11217151.1.pdf" https://discovery.ucl.ac.uk/id/eprint/10185347/1/s41587-023-02024-y.pdf &
+          pids+=($!)
+          pdf "$pub/2025_1KG_ONT_SV.pdf" "$pmc/PMC12350158.1/PMC12350158.1.pdf" &
+          pids+=($!)
+          pdf "$pub/2026_ENCODE_cCRE.pdf" https://www.nature.com/articles/s41586-025-09909-9.pdf https://web-genobioinfo.toulouse.inrae.fr/~sdjebali/papers/regulation/moore_nature_2026_encode_ccrecatalog.pdf &
+          pids+=($!)
+          pdf "$pub/2026_Lalli_T2T_recombination.pdf" https://www.nature.com/articles/s41588-026-02860-z.pdf &
+          pids+=($!)
+          (export -f fetch; export tmp; seq 1 22 | xargs -P 8 -I '{}' bash -c 'n=chr$1.t2t.scaled.gmap.gz; fetch "https://raw.githubusercontent.com/JosephLalli/phasing_T2T/main/resources/recombination_maps/t2t_native_scaled_maps/$n" "$tmp/maps/$n"' _ '{}') &
+          pids+=($!)
+          (
+            fetch https://users.moore-lab.org/ENCODE-cCREs/Supplementary-Data/Supplementary-Data-1.GRCh38-cCREs-V4.bed.gz "$tmp/ccre.gz"
+            fetch "$ucsc/hg38/liftOver/hg38ToHs1.over.chain.gz" "$tmp/chain.gz"
+            fetch https://hgdownload.soe.ucsc.edu/admin/exe/linux.x86_64/liftOver "$tmp/liftOver"
+            chmod +x "$tmp/liftOver"
+            gzip -dc "$tmp/ccre.gz" | awk 'BEGIN{FS=OFS="\t"} NF==6 {print $1,$2,$3,$4"|"$5"|"$6}' > "$tmp/ccre.bed"
+            "$tmp/liftOver" -minMatch=0.95 "$tmp/ccre.bed" "$tmp/chain.gz" "$tmp/lifted.bed" "$tmp/unmapped.bed"
+            test "$(wc -l < "$tmp/lifted.bed")" -eq 2341922
+            awk 'BEGIN{FS=OFS="\t"} {split($4,a,"[|]"); print $1,$2,$3,a[1],a[2],a[3]}' "$tmp/lifted.bed" | LC_ALL=C sort -T "$tmp" -k1,1 -k2,2n -k3,3n | gzip -n > "$root/liftover/encode.ccre_v4.lifted_hg38_to_hs1.bed.gz"
+          ) &
+          pids+=($!)
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          test "$failed" = 0
+          python3 - "$ann" "$tmp/maps" <<'PY'
+          import gzip
+          import re
+          import sys
+          from collections import defaultdict
+          from pathlib import Path
+          import numpy as np
+
+          ann, maps = map(Path, sys.argv[1:])
+          sizes = {chrom:int(size) for chrom,size in (line.split() for line in (ann/'hs1.chrom.sizes.txt').read_text().splitlines())}
+          with gzip.open(ann/'lalli.hs1.recombination_autosomes_1mb.bed.gz','wt') as target:
+              for number in range(1,23):
+                  chrom=f'chr{number}'
+                  with gzip.open(maps/f'{chrom}.t2t.scaled.gmap.gz','rt') as source:
+                      assert source.readline().strip() == 'pos\tcM/Mb\tcM'
+                      bp, cm = np.loadtxt(source, usecols=(0,2), unpack=True)
+                  if bp[0] == 0:
+                      bp,cm=bp[1:],cm[1:]
+                  assert np.all(np.diff(bp)>0) and np.all(np.diff(cm)>=-1e-10)
+                  low,high=map(int,(bp[0],bp[-1]))
+                  assert 0<low<high<=sizes[chrom]
+                  width=1_000_000
+                  edges=np.r_[low,np.arange((low//width+1)*width,high,width),high]
+                  rates=np.maximum(0,np.diff(np.interp(edges,bp,cm)))*width/np.diff(edges)
+                  for start,end,rate in zip(edges,edges[1:],rates):
+                      target.write(f'{chrom}\t{start}\t{end}\t{rate:.9g}\n')
+          groups=defaultdict(list)
+          with gzip.open(ann/'hs1.ncbiRefSeq.gtf.gz','rt') as source:
+              for line in source:
+                  if line.startswith('#'):
+                      continue
+                  chrom,_,kind,start,end,_,strand,_,attrs=line.rstrip().split('\t')
+                  if kind=='transcript':
+                      gene=re.search(r'(?:^|; *)gene_id "([^"]+)"',attrs)[1]
+                      groups[chrom,strand,gene].append((int(start)-1,int(end)))
+          rows=[]
+          for (chrom,strand,gene), intervals in groups.items():
+              loci=[]
+              for start,end in sorted(intervals):
+                  if loci and start<loci[-1][1]:
+                      loci[-1]=(loci[-1][0],max(end,loci[-1][1]))
+                  else:
+                      loci.append((start,end))
+              rows.extend((chrom,start,end,f'{gene}|{chrom}:{start}-{end}:{strand}',0,strand) for start,end in loci)
+          with gzip.open(ann/'hs1.refseq.gene_loci.bed.gz','wt') as target:
+              for row in sorted(rows):
+                  print(*row,sep='\t',file=target)
+          PY
+          gzip -t "$ann/"*.gz "$root/liftover/"*.gz
+          test "$(find "$ann" -name '*.gz' | wc -l)" -eq 7
+          test "$(find "$pub" -name '*.pdf' | wc -l)" -eq 5
+      - name: Commit annotation files to main
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add t2t-chm13-annotation/annotations t2t-chm13-annotation/liftover t2t-chm13-annotation/publications
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Add T2T-CHM13 v2.0 annotation materials'
+          git push origin HEAD:main
